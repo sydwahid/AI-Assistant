@@ -280,7 +280,7 @@ QuickGPT/
 
 ---
 
-## 👨‍💻 Author
+## Author
 
 <div align="center">
 
