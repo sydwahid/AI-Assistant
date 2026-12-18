@@ -1,3 +1,4 @@
+import os
 import time
 
 try:
@@ -6,13 +7,6 @@ try:
 except ImportError:
     pyautogui = None
     PYAUTOGUI_AVAILABLE = False
-
-try:
-    import pyttsx3
-    TTS_AVAILABLE = True
-except Exception:
-    pyttsx3 = None
-    TTS_AVAILABLE = False
 
 try:
     from .. import scheduler as _scheduler
@@ -26,6 +20,13 @@ except Exception:
         SCHEDULER_AVAILABLE = False
 
 
+def _get_pictures_dir(subfolder):
+    home = os.path.expanduser("~")
+    onedrive_pictures = os.path.join(home, "OneDrive", "Pictures")
+    base_pictures = onedrive_pictures if os.path.isdir(onedrive_pictures) else os.path.join(home, "Pictures")
+    return os.path.join(base_pictures, subfolder)
+
+
 def type_text(text):
     if not PYAUTOGUI_AVAILABLE:
         return "ERROR: pyautogui is not installed, so typing is unavailable."
@@ -33,7 +34,7 @@ def type_text(text):
         return "ERROR: Please provide text to type. Example: type Hello World"
 
     time.sleep(2)
-    pyautogui.typewrite(text, interval=0.03)
+    pyautogui.write(text, interval=0.03)
     return f"Typed: '{text}'"
 
 
@@ -41,13 +42,12 @@ def write_in_notepad(text):
     if not PYAUTOGUI_AVAILABLE:
         return "ERROR: pyautogui is not installed."
 
-    import os
-
     os.startfile("notepad.exe")
     time.sleep(1.5)
     if text:
-        pyautogui.typewrite(text, interval=0.03)
-    return f"Wrote in Notepad: '{text}'"
+        pyautogui.write(text, interval=0.03)
+        return f"Wrote in Notepad: '{text}'"
+    return "Opened Notepad"
 
 
 def take_picture():
@@ -116,7 +116,7 @@ def take_picture():
     if frame is None:
         return "ERROR: The camera opened, but no frame was captured."
 
-    save_folder = r"C:\Users\sayye\OneDrive\Pictures\Camera Roll"
+    save_folder = _get_pictures_dir("Camera Roll")
     os.makedirs(save_folder, exist_ok=True)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -224,12 +224,18 @@ def set_alarm(raw):
     if not raw or not isinstance(raw, str):
         return "ERROR: Please provide a time. Example: set alarm 07:30 to wake up"
 
-    match = re.search(r"(\d{1,2}:\d{2})", raw)
+    match = re.search(r"(\d{1,2}):(\d{2})", raw)
     if not match:
         return "ERROR: Could not find a time. Use HH:MM format, for example 07:30."
 
-    time_str = match.group(1)
-    task = re.sub(r"(\d{1,2}:\d{2})", "", raw).strip()
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return "ERROR: Invalid time. Hours must be 00-23 and minutes 00-59."
+
+    time_str = f"{hour:02d}:{minute:02d}"
+    task = re.sub(r"\b\d{1,2}:\d{2}\b", "", raw).strip()
+    task = re.sub(r"^(?:to|for|about)\s+", "", task, flags=re.IGNORECASE).strip()
     if not task:
         task = "Alarm"
 
@@ -241,16 +247,7 @@ def set_alarm(raw):
     except Exception as e:
         return f"ERROR: Scheduler error: {e}"
 
-    confirmation = f"Alarm set for {time_str}: {task}"
-    if TTS_AVAILABLE:
-        try:
-            engine = pyttsx3.init()
-            engine.say(confirmation)
-            engine.runAndWait()
-        except Exception:
-            pass
-
-    return confirmation
+    return f"Alarm set for {time_str}: {task}"
 
 
 AUTOMATION_COMMANDS = {

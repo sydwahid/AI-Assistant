@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useAppContext } from '../context/AppContext'
+import { useAppContext } from '../context/useAppContext'
 import { assets } from '../assets/assets'
 import moment from 'moment'
 import toast from 'react-hot-toast'
@@ -19,7 +19,13 @@ const Sidebar = ({ isMenuOpen, setIsMenuOpen }) => {
     try {
       const { data } = await axios.post('/api/chat/delete', { chatId }, { headers: { Authorization: token } })
       if (data.success) {
-        setChats(prev => prev.filter(chat => chat._id !== chatId))
+        setChats(prev => {
+          const remaining = prev.filter(chat => chat._id !== chatId)
+          if (selectedChat?._id === chatId) {
+            setSelectedChat(remaining[0] || null)
+          }
+          return remaining
+        })
         await fetchUsersChats()
         toast.success(data.message)
       } else {

@@ -1,13 +1,13 @@
 import React, { useState } from 'react'
 import Sidebar from './components/Sidebar'
-import { Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import ChatBox from './components/ChatBox'
 import Credits from './pages/Credits'
 import Community from './pages/Community'
 import { assets } from './assets/assets'
 import './assets/prism.css'
 import Loading from './pages/Loading'
-import { useAppContext } from './context/AppContext'
+import { useAppContext } from './context/useAppContext'
 import Login from './pages/Login'
 import { Toaster } from 'react-hot-toast'
 
@@ -18,7 +18,15 @@ const App = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const { pathname } = useLocation()
 
-  if (pathname === '/loading' || loadingUser) return <Loading />
+  if (pathname === '/loading') return <Loading />
+
+  if (loadingUser) {
+    return (
+      <div className='bg-gradient-to-b from-[#724598] to-[#665191] flex items-center justify-center h-screen w-screen text-white'>
+        <div className='w-10 h-10 rounded-full border-3 border-white border-t-transparent animate-spin' />
+      </div>
+    )
+  }
 
   return (
     <div className="app-bg min-h-screen text-white transition-colors duration-300 overflow-hidden">
@@ -40,9 +48,10 @@ const App = () => {
         <div className="flex h-screen w-screen">
           <Sidebar isMenuOpen={isMenuOpen} setIsMenuOpen={setIsMenuOpen} />
           <Routes>
-            <Route path="/" element={<ChatBox isMenuOpen={isMenuOpen} />} />
+            <Route path="/" element={<ChatBox />} />
             <Route path="/credits" element={<Credits />} />
             <Route path="/community" element={<Community />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </div>
       ) : (

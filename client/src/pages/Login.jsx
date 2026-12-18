@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useAppContext } from '../context/AppContext';
+import { useAppContext } from '../context/useAppContext';
 import toast from 'react-hot-toast';
 
 const Login = () => {
@@ -104,4 +104,4 @@ const Login = () => {
     );
 }
 
-export default Login
+export default Login

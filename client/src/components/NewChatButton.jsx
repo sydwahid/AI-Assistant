@@ -1,11 +1,12 @@
 import React, { useEffect, useRef } from 'react'
-import { useAppContext } from '../context/AppContext'
+import { useAppContext } from '../context/useAppContext'
 
 const SPIKE_COUNT = 200
 const BASE_LEN    = 14   // px at rest
 const MAX_ATTRACT = 32   // extra px when cursor is right on top of spike
 const SIGMA       = 14   // angular degrees — tighter = more localised pull
 const LERP        = 0.14 // 0..1: smaller = smoother/slower spring
+const BASE_ANGLES = Array.from({ length: SPIKE_COUNT }, (_, i) => (i * 360) / SPIKE_COUNT)
 
 export default function JarvisOrb({ isMenuOpen }) {
   const { theme } = useAppContext()
@@ -18,9 +19,6 @@ export default function JarvisOrb({ isMenuOpen }) {
   const proximityRef = useRef(0)
   const rafRef       = useRef(null)
   const orbWrapRef   = useRef(null)
-
-  // Pre-compute base angles
-  const baseAngles = Array.from({ length: SPIKE_COUNT }, (_, i) => (i * 360) / SPIKE_COUNT)
 
   // rAF loop — lerp current toward target, then update DOM directly
   useEffect(() => {
@@ -36,7 +34,7 @@ export default function JarvisOrb({ isMenuOpen }) {
         if (Math.abs(ext[i] - prev) > 0.05) dirty = true
 
         if (dirty || lines[i]) {
-          const rad   = (baseAngles[i] * Math.PI) / 180
+          const rad   = (BASE_ANGLES[i] * Math.PI) / 180
           const inner = 52
           const outer = inner + BASE_LEN + ext[i]
           const x2    = Math.cos(rad) * outer
@@ -75,7 +73,7 @@ export default function JarvisOrb({ isMenuOpen }) {
     const tgt         = targetRef.current
 
     for (let i = 0; i < SPIKE_COUNT; i++) {
-      const diff       = ((cursorAngle - baseAngles[i] + 540) % 360) - 180
+      const diff       = ((cursorAngle - BASE_ANGLES[i] + 540) % 360) - 180
       tgt[i] = Math.exp(-diff * diff / (2 * SIGMA * SIGMA)) * MAX_ATTRACT * (0.5 + prox * 0.5)
     }
   }
@@ -86,7 +84,7 @@ export default function JarvisOrb({ isMenuOpen }) {
   }
 
   // Build base SVG lines once as static elements, collect refs
-  const spikeLines = baseAngles.map((angle, i) => {
+  const spikeLines = BASE_ANGLES.map((angle, i) => {
     const rad   = (angle * Math.PI) / 180
     const inner = 52
     const x1    = Math.cos(rad) * inner

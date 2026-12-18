@@ -61,12 +61,10 @@ body,
 
 /* ── App background gradient ─────────────────────────────────── */
 .app-bg {
-    /* Light mode: soft sky → lavender gradient */
     background-image: var(--app-bg);
     background-attachment: fixed;
 }
 
-/* Dark mode: deep indigo/violet */
 .dark .app-bg {
     background-image: var(--app-bg);
 }
@@ -75,7 +73,7 @@ body,
     display: none;
 }
 
-/* ── Glass Utilities — Light Mode (default) ──────────────────── */
+/* ── Glass Utilities ─────────────────────────────────────────── */
 .glass-panel {
     background: var(--panel-bg);
     backdrop-filter: blur(24px) saturate(180%);
@@ -111,41 +109,6 @@ body,
     border-color: rgba(90, 195, 255, 0.62);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 3px rgba(96, 165, 250, 0.14), 0 14px 40px rgba(20, 64, 109, 0.18);
 }
-
-/* ── Glass Utilities — Dark Mode ─────────────────────────────── */
-.dark .glass-panel {
-    background: rgba(15, 10, 30, 0.5);
-    border-right: 1px solid rgba(255, 255, 255, 0.08);
-    box-shadow: 4px 0 32px rgba(0, 0, 0, 0.4), inset 1px 0 0 rgba(255,255,255,0.05);
-}
-
-.dark .glass-card {
-    background: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 2px 12px rgba(0,0,0,0.25);
-}
-
-.dark .glass-card:hover {
-    background: rgba(255, 255, 255, 0.12);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
-}
-
-.dark .glass-input {
-    background: rgba(255, 255, 255, 0.07);
-    border: 1.5px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.06);
-}
-
-.dark .glass-input:focus-within {
-    border-color: rgba(139, 92, 246, 0.65);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.35), 0 0 0 3px rgba(139,92,246,0.15), inset 0 1px 0 rgba(255,255,255,0.06);
-}
-
-/* ── Text colour helpers ─────────────────────────────────────── */
-.glass-text { color: rgba(45, 25, 90, 0.9); }
-.glass-text-muted { color: rgba(90, 70, 140, 0.6); }
-.dark .glass-text { color: rgba(240, 235, 255, 0.92); }
-.dark .glass-text-muted { color: rgba(210, 200, 255, 0.45); }
 
 /* ── Auto-fading scrollbar for sidebar chat list ─────────────── */
 .chat-scroll {

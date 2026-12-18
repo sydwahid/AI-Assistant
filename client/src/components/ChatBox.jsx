@@ -1,17 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { useAppContext } from '../context/AppContext'
-import { useAgentContext } from '../context/AgentContext'
-import { DANGER_PASSWORD } from '../agent/commands'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { useAppContext } from '../context/useAppContext'
+import { useAgentContext } from '../context/useAgentContext'
 import { assets } from '../assets/assets'
 import Message from './Message'
 import toast from 'react-hot-toast'
 
-const ChatBox = ({ isMenuOpen }) => {
-
+const ChatBox = () => {
   const containerRef = useRef(null)
 
-  const { lastResult, checkNLPIntent, executeIntent } = useAgentContext()
-  const { selectedChat, user, axios, token, setUser } = useAppContext()
+  const { agentConnected, lastResult, lastError, checkNLPIntent, executeIntent } = useAgentContext()
+  const { selectedChat, user, axios, token, setUser, setChats } = useAppContext()
 
   const [messages, setMessages] = useState([])
   const [loading, setLoading] = useState(false)
@@ -20,213 +18,250 @@ const ChatBox = ({ isMenuOpen }) => {
   const [mode, setMode] = useState('text')
   const [isPublished, setIsPublished] = useState(false)
   const [micMode, setMicMode] = useState('OFF') // OFF, PASSIVE, AWAKE
-  const micModeRef = useRef('OFF') // For closures
+  const micModeRef = useRef('OFF')
   const recognitionRef = useRef(null)
+  const sleepTimerRef = useRef(null)
+  const pendingAgentCmdRef = useRef(null)
 
-  // Avoid stale closures in speech events
-  const userRef = useRef(user);
-  const selectedChatRef = useRef(selectedChat);
+  // Keep latest values in refs so SpeechRecognition callbacks never use stale closures
+  const stateRef = useRef({
+    user,
+    selectedChat,
+    token,
+    mode,
+    isPublished,
+    axios,
+    setUser,
+    setChats,
+    checkNLPIntent,
+    executeIntent,
+  })
+
   useEffect(() => {
-    userRef.current = user;
-    selectedChatRef.current = selectedChat;
-  }, [user, selectedChat]);
+    stateRef.current = {
+      user,
+      selectedChat,
+      token,
+      mode,
+      isPublished,
+      axios,
+      setUser,
+      setChats,
+      checkNLPIntent,
+      executeIntent,
+    }
+  }, [user, selectedChat, token, mode, isPublished, axios, setUser, setChats, checkNLPIntent, executeIntent])
 
+  const updateMicMode = useCallback((nextMode) => {
+    setMicMode(nextMode)
+    micModeRef.current = nextMode
+  }, [])
 
-  const updateMicMode = (m) => {
-    setMicMode(m);
-    micModeRef.current = m;
-  };
-
-  const sleepTimerRef = useRef(null);
-
-  const resetSleepTimer = () => {
-    updateMicMode('AWAKE');
-    if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current);
+  const resetSleepTimer = useCallback(() => {
+    updateMicMode('AWAKE')
+    if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current)
 
     // Auto-revert mic back to passive background monitor after 30 seconds of silence
     sleepTimerRef.current = setTimeout(() => {
-      updateMicMode('PASSIVE');
-      toast('Mic returned to passive background state.');
-    }, 30000);
-  };
+      updateMicMode('PASSIVE')
+      toast('Mic returned to passive background state.')
+    }, 30000)
+  }, [updateMicMode])
 
+  const processPrompt = useCallback(async (rawText, { restorePromptOnFailure = false } = {}) => {
+    const cleanPrompt = rawText.trim()
+    if (!cleanPrompt) return
 
-  useEffect(() => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRecognition) {
-      recognitionRef.current = new SpeechRecognition();
-      recognitionRef.current.continuous = true; // Never stop natively
-      recognitionRef.current.interimResults = true; // Shows live text
-      recognitionRef.current.lang = 'en-US';
-
-      recognitionRef.current.onresult = (event) => {
-        let finalTrans = '';
-        let interimTrans = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          if (event.results[i].isFinal) finalTrans += event.results[i][0].transcript.toLowerCase();
-          else interimTrans += event.results[i][0].transcript.toLowerCase();
-        }
-        const currentText = finalTrans + interimTrans;
-
-        if (micModeRef.current === 'PASSIVE') {
-          if (/(hey jarvis|jarvis|\bhey\b)/i.test(currentText)) {
-            resetSleepTimer(); // Wake up and start the 30-second clock!
-            const parts = currentText.split(/(?:hey jarvis|jarvis|\bhey\b)/i);
-            let command = parts[parts.length - 1].trim();
-            // Strip rogue punctuations like commas that Chrome natively injects "Jarvis, open..." -> "open..."
-            command = command.replace(/^[^a-zA-Z0-9]+/, '');
-            setPrompt(command);
-
-            if (finalTrans && command) {
-              invokeCommandSilently(command);
-            }
-          }
-        }
-        else if (micModeRef.current === 'AWAKE') {
-          const parts = currentText.split(/(?:hey jarvis|jarvis|\bhey\b)/i);
-          let command = parts[parts.length - 1].trim();
-          command = command.replace(/^[^a-zA-Z0-9]+/, '');
-          setPrompt(command);
-
-          if (finalTrans && command) {
-            resetSleepTimer(); // They are still giving commands, reset the clock!
-            invokeCommandSilently(command);
-          }
-        }
-      };
-
-      recognitionRef.current.onerror = (event) => {
-        console.error("Speech error:", event.error);
-        if (event.error === 'not-allowed') {
-          updateMicMode('OFF');
-        }
-        // If it's "network" or "aborted", onend will naturally catch it and reboot it!
-      };
-
-      recognitionRef.current.onend = () => {
-        // Algorithmic Backoff: Defy Chrome's 60-second sleep limitation by forcing the Mic to restart natively!
-        if (micModeRef.current !== 'OFF') {
-          setTimeout(() => {
-            if (micModeRef.current !== 'OFF') {
-              try { recognitionRef.current.start(); } catch (e) { }
-            }
-          }, 100);
-        }
-      };
+    const current = stateRef.current
+    if (!current.user) {
+      toast('Login to send message')
+      return
     }
-  }, []);
-
-  const toggleListening = (e) => {
-    e.preventDefault();
-    if (!recognitionRef.current) return toast.error("Browser doesn't support mic.");
-
-    if (micModeRef.current === 'OFF') {
-      updateMicMode('PASSIVE');
-      try { recognitionRef.current.start(); } catch (e) { }
-    } else {
-      updateMicMode('OFF');
-      recognitionRef.current.stop();
+    if (!current.selectedChat) {
+      toast.error('No chat selected')
+      return
     }
-  };
 
-  const invokeCommandSilently = async (commandText) => {
-    // Flush the Chrome STT Buffer so the next dictated command starts natively clean!
-    try { recognitionRef.current.abort(); } catch (e) { }
-    setPrompt('');
+    const activeChatId = current.selectedChat._id
+    const activeMode = current.mode
+    const activePublished = current.isPublished
+    const activeToken = current.token
+    const activeUser = current.user
 
-    const activeUser = userRef.current;
-    if (!activeUser) return toast('Login to send message');
-    if (!selectedChatRef.current) return toast.error('No chat selected');
-
-    setLoading(true);
-    const intentResult = await checkNLPIntent(commandText);
+    setLoading(true)
+    const intentResult = await current.checkNLPIntent(cleanPrompt)
 
     if (intentResult && intentResult.match) {
+      let confirmPassword = ''
       if (intentResult.dangerous) {
-        const password = window.prompt(` "${intentResult.intent}" is dangerous.\nEnter password to confirm:`);
-        if (password !== DANGER_PASSWORD) {
-          toast.error("  Wrong password — command cancelled");
-          setLoading(false);
-          return;
-        }
-      }
-      setMessages(prev => [...prev, { role: 'user', content: commandText, timestamp: Date.now(), isImage: false }]);
-      executeIntent(intentResult, activeUser.name);
-      return;
-    }
-
-    // Fallback to LLM if it wasn't an OS command
-    setMessages(prev => [...prev, { role: 'user', content: commandText, timestamp: Date.now(), isImage: false }]);
-    try {
-      const { data } = await axios.post(`/api/message/text`, {
-        chatId: selectedChatRef.current._id, prompt: commandText, isPublished
-      }, { headers: { Authorization: token } });
-
-      if (data.success) {
-        setMessages(prev => [...prev, data.reply]);
-      } else {
-        toast.error(data.message);
-      }
-    } catch (err) {
-      toast.error("Network error");
-    }
-    setLoading(false);
-  };
-
-  const onSubmit = async (e) => {
-    e.preventDefault();
-    if (!user) return toast('Login to send message')
-    if (!selectedChat) return toast.error('No chat selected')
-    const promptCopy = prompt
-
-    // ── Python ML Intent Check ──────────────────────────
-    setLoading(true); // Show loading while waiting for ML response
-    const intentResult = await checkNLPIntent(promptCopy);
-
-    if (intentResult && intentResult.match) {
-      // If the NLP engine flagged it as dangerous
-      if (intentResult.dangerous) {
-        const password = window.prompt(` "${intentResult.intent}" is dangerous.\nEnter password to confirm:`)
-        if (password !== DANGER_PASSWORD) {
-          toast.error("  Wrong password — command cancelled")
+        const entered = window.prompt(`"${intentResult.intent}" is dangerous.\nEnter password to confirm:`)
+        if (entered === null) {
+          toast('Command cancelled')
           setLoading(false)
           return
         }
+        confirmPassword = entered
       }
 
       setPrompt('')
-      setMessages(prev => [...prev,
-      { role: 'user', content: promptCopy, timestamp: Date.now(), isImage: false },
-      ])
-      executeIntent(intentResult, user?.name)
+      const userMsg = { role: 'user', content: cleanPrompt, timestamp: Date.now(), isImage: false }
+      setMessages(prev => [...prev, userMsg])
+      pendingAgentCmdRef.current = { chatId: activeChatId, prompt: cleanPrompt }
+
+      const started = current.executeIntent(intentResult, activeUser.name, confirmPassword)
+      if (!started) {
+        pendingAgentCmdRef.current = null
+        setLoading(false)
+      }
       return
     }
-    // ────────────────────────────────────────────────────
 
     try {
       setPrompt('')
-      setMessages(prev => [...prev, { role: 'user', content: promptCopy, timestamp: Date.now(), isImage: false }])
+      const userMsg = { role: 'user', content: cleanPrompt, timestamp: Date.now(), isImage: false }
+      setMessages(prev => [...prev, userMsg])
 
-      const { data } = await axios.post(`/api/message/${mode}`, { chatId: selectedChat._id, prompt: promptCopy, isPublished }, { headers: { Authorization: token } })
+      const { data } = await current.axios.post(
+        `/api/message/${activeMode}`,
+        { chatId: activeChatId, prompt: cleanPrompt, isPublished: activePublished },
+        { headers: { Authorization: activeToken } }
+      )
 
       if (data.success) {
         setMessages(prev => [...prev, data.reply])
-        // decrease credits
-        if (mode === 'image') {
-          setUser(prev => ({ ...prev, credits: prev.credits - 2 }))
-        } else {
-          setUser(prev => ({ ...prev, credits: prev.credits - 1 }));
-        }
+        current.setChats(prev =>
+          prev.map(chat =>
+            chat._id === activeChatId
+              ? { ...chat, messages: [...chat.messages, userMsg, data.reply], updatedAt: new Date().toISOString() }
+              : chat
+          )
+        )
+        current.setUser(prev => {
+          if (!prev) return prev
+          if (typeof data.credits === 'number') {
+            return { ...prev, credits: data.credits }
+          }
+          const delta = activeMode === 'image' ? 2 : 1
+          return { ...prev, credits: Math.max(0, prev.credits - delta) }
+        })
       } else {
         toast.error(data.message)
-        setPrompt(promptCopy)
+        if (restorePromptOnFailure) setPrompt(cleanPrompt)
       }
     } catch (error) {
       toast.error(error.message)
-      setPrompt(promptCopy)
+      if (restorePromptOnFailure) setPrompt(cleanPrompt)
     } finally {
       setLoading(false)
     }
+  }, [])
+
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) return
+
+    const recognition = new SpeechRecognition()
+    recognitionRef.current = recognition
+    recognition.continuous = true
+    recognition.interimResults = true
+    recognition.lang = 'en-US'
+
+    const invokeCommandSilently = (commandText) => {
+      try {
+        recognition.abort()
+      } catch {
+        // Ignore abort errors when recognition already stopped
+      }
+      setPrompt('')
+      processPrompt(commandText)
+    }
+
+    recognition.onresult = (event) => {
+      let finalTrans = ''
+      let interimTrans = ''
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (event.results[i].isFinal) finalTrans += event.results[i][0].transcript.toLowerCase()
+        else interimTrans += event.results[i][0].transcript.toLowerCase()
+      }
+      const currentText = finalTrans + interimTrans
+
+      if (micModeRef.current === 'PASSIVE') {
+        if (/(hey jarvis|jarvis|\bhey\b)/i.test(currentText)) {
+          resetSleepTimer()
+          const parts = currentText.split(/(?:hey jarvis|jarvis|\bhey\b)/i)
+          let command = parts[parts.length - 1].trim()
+          command = command.replace(/^[^a-zA-Z0-9]+/, '')
+          setPrompt(command)
+
+          if (finalTrans && command) {
+            invokeCommandSilently(command)
+          }
+        }
+      } else if (micModeRef.current === 'AWAKE') {
+        const parts = currentText.split(/(?:hey jarvis|jarvis|\bhey\b)/i)
+        let command = parts[parts.length - 1].trim()
+        command = command.replace(/^[^a-zA-Z0-9]+/, '')
+        setPrompt(command)
+
+        if (finalTrans && command) {
+          resetSleepTimer()
+          invokeCommandSilently(command)
+        }
+      }
+    }
+
+    recognition.onerror = (event) => {
+      console.error('Speech error:', event.error)
+      if (event.error === 'not-allowed') {
+        updateMicMode('OFF')
+      }
+    }
+
+    recognition.onend = () => {
+      if (micModeRef.current !== 'OFF') {
+        setTimeout(() => {
+          if (micModeRef.current !== 'OFF') {
+            try {
+              recognition.start()
+            } catch {
+              // Ignore start errors if already active
+            }
+          }
+        }, 100)
+      }
+    }
+
+    return () => {
+      micModeRef.current = 'OFF'
+      if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current)
+      try {
+        recognition.stop()
+      } catch {
+        // Ignore stop errors during unmount
+      }
+    }
+  }, [processPrompt, resetSleepTimer, updateMicMode])
+
+  const toggleListening = (e) => {
+    e.preventDefault()
+    if (!recognitionRef.current) return toast.error("Browser doesn't support mic.")
+
+    if (micModeRef.current === 'OFF') {
+      updateMicMode('PASSIVE')
+      try {
+        recognitionRef.current.start()
+      } catch {
+        // Ignore if SpeechRecognition is already running
+      }
+    } else {
+      updateMicMode('OFF')
+      recognitionRef.current.stop()
+    }
+  }
+
+  const onSubmit = async (e) => {
+    e.preventDefault()
+    await processPrompt(prompt, { restorePromptOnFailure: true })
   }
 
   useEffect(() => {
@@ -235,21 +270,66 @@ const ChatBox = ({ isMenuOpen }) => {
     }
   }, [selectedChat])
 
-  // ── Show agent results in chat when they arrive ────────
+  // Show agent results in chat when they arrive and persist command pairs to DB
   useEffect(() => {
-    if (lastResult) {
-      setMessages(prev => [...prev,
-      { role: 'assistant', content: lastResult.text, timestamp: Date.now(), isImage: false }
-      ])
-      setLoading(false)
+    if (!lastResult) return
+
+    const pending = pendingAgentCmdRef.current
+    pendingAgentCmdRef.current = null
+    setLoading(false)
+
+    const assistantMsg = {
+      role: 'assistant',
+      content: lastResult.text,
+      timestamp: Date.now(),
+      isImage: false,
     }
-  }, [lastResult?.id])
+    const activeChatId = stateRef.current.selectedChat?._id
+    if (!pending || pending.chatId === activeChatId) {
+      setMessages(prev => [...prev, assistantMsg])
+    }
+
+    if (pending && token) {
+      axios
+        .post(
+          '/api/message/agent',
+          { chatId: pending.chatId, prompt: pending.prompt, reply: lastResult.text },
+          { headers: { Authorization: token } }
+        )
+        .then(({ data }) => {
+          if (data.success) {
+            setChats(prev =>
+              prev.map(chat =>
+                chat._id === pending.chatId
+                  ? {
+                      ...chat,
+                      messages: [
+                        ...chat.messages,
+                        { role: 'user', content: pending.prompt, timestamp: assistantMsg.timestamp, isImage: false },
+                        assistantMsg,
+                      ],
+                      updatedAt: new Date().toISOString(),
+                    }
+                  : chat
+              )
+            )
+          }
+        })
+        .catch(() => {})
+    }
+  }, [lastResult, axios, token, setChats])
+
+  useEffect(() => {
+    if (!lastError) return
+    pendingAgentCmdRef.current = null
+    setLoading(false)
+  }, [lastError])
 
   useEffect(() => {
     if (containerRef.current) {
       containerRef.current.scrollTo({
         top: containerRef.current.scrollHeight,
-        behavior: "smooth",
+        behavior: 'smooth',
       })
     }
   }, [messages])
@@ -266,8 +346,13 @@ const ChatBox = ({ isMenuOpen }) => {
             <p className="text-[11px] uppercase tracking-[0.35em] glass-text-muted">{mode === 'image' ? 'Image Console' : 'Text Console'}</p>
             <h1 className="mt-1 truncate text-lg font-medium glass-text sm:text-2xl">{chatTitle}</h1>
           </div>
-          <div className="robot-badge">
-            {micMode === 'OFF' ? 'Text Mode' : micMode === 'PASSIVE' ? 'Wake Listening' : 'Live Listening'}
+          <div className="flex items-center gap-2">
+            <span className="robot-badge">
+              {agentConnected ? 'Agent Online' : 'Agent Offline'}
+            </span>
+            <div className="robot-badge">
+              {micMode === 'OFF' ? 'Text Mode' : micMode === 'PASSIVE' ? 'Wake Listening' : 'Live Listening'}
+            </div>
           </div>
         </div>
 

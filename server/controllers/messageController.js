@@ -62,24 +62,43 @@ const createGeminiChatCompletion = async (messages) => {
     return completion
 }
 
+const reserveCredits = async (userId, cost) => {
+    return User.findOneAndUpdate(
+        { _id: userId, credits: { $gte: cost } },
+        { $inc: { credits: -cost } },
+        { new: true }
+    )
+}
+
+const refundCredits = async (userId, cost) => {
+    await User.updateOne({ _id: userId }, { $inc: { credits: cost } })
+}
+
 // Text-based AI chat message controller
 export const textMessageController = async (req, res) => {
+    const userId = req.user._id
+    const TEXT_COST = 1
+    let creditsReserved = false
+
     try {
-        const userId = req.user._id
-
-        // check credits
-        if (req.user.credits < 1) {
-            return res.json({ success: false, message: "You don't have enough credits to use this feature" })
-        }
-
-
         const { chatId, prompt } = req.body
+        const cleanPrompt = typeof prompt === "string" ? prompt.trim() : ""
+        if (!chatId || !cleanPrompt) {
+            return res.json({ success: false, message: "chatId and prompt are required" })
+        }
 
         const chat = await Chat.findOne({ userId, _id: chatId })
         if (!chat) {
             return res.json({ success: false, message: "Chat not found" })
         }
-        chat.messages.push({ role: "user", content: prompt, timestamp: Date.now(), isImage: false })
+
+        const reservedUser = await reserveCredits(userId, TEXT_COST)
+        if (!reservedUser) {
+            return res.json({ success: false, message: "You don't have enough credits to use this feature" })
+        }
+        creditsReserved = true
+
+        chat.messages.push({ role: "user", content: cleanPrompt, timestamp: Date.now(), isImage: false })
 
         // Build conversation history for context, limit to last 10 messages to reduce token usage
         const MAX_CONTEXT_MESSAGES = 10;
@@ -91,45 +110,59 @@ export const textMessageController = async (req, res) => {
         const { choices } = await createGeminiChatCompletion(conversationHistory)
 
         const reply = { ...choices[0].message, timestamp: Date.now(), isImage: false }
-        res.json({ success: true, reply })
-
         chat.messages.push(reply)
         await chat.save()
-        await User.updateOne({ _id: userId }, { $inc: { credits: -1 } })
 
-
-
+        res.json({ success: true, reply, credits: reservedUser.credits })
     } catch (error) {
+        if (creditsReserved) {
+            await refundCredits(userId, TEXT_COST).catch(() => {})
+        }
         res.json({ success: false, message: error.message })
     }
 }
 
 // Image Generation Message Controller
 export const imageMessageController = async (req, res) => {
+    const userId = req.user._id;
+    const IMAGE_COST = 2;
+    let creditsReserved = false;
+
     try {
-        const userId = req.user._id;
-        // check credits
-        if (req.user.credits < 2) {
-            return res.json({ success: false, message: "You don't have enough credits to use this feature" })
+        if (!imagekit || !process.env.IMAGEKIT_URL_ENDPOINT) {
+            return res.status(503).json({ success: false, message: "Image generation is not configured on the server" })
         }
+
         const { prompt, chatId, isPublished } = req.body
+        const cleanPrompt = typeof prompt === "string" ? prompt.trim() : ""
+        if (!chatId || !cleanPrompt) {
+            return res.json({ success: false, message: "chatId and prompt are required" })
+        }
+
         // Find chat
         const chat = await Chat.findOne({ userId, _id: chatId })
         if (!chat) {
             return res.json({ success: false, message: "Chat not found" })
         }
 
-        //push user message
+        const reservedUser = await reserveCredits(userId, IMAGE_COST)
+        if (!reservedUser) {
+            return res.json({ success: false, message: "You don't have enough credits to use this feature" })
+        }
+        creditsReserved = true
+
+        // push user message
         chat.messages.push({
             role: "user",
-            content: prompt, timestamp: Date.now(), isImage: false
+            content: cleanPrompt, timestamp: Date.now(), isImage: false
         });
 
         // Encode the prompt
-        const encodedPrompt = encodeURIComponent(prompt)
+        const encodedPrompt = encodeURIComponent(cleanPrompt)
 
         // construct Imgkit AI generation URL
-        const generatedImageUrl = `${process.env.IMAGEKIT_URL_ENDPOINT}/ik-genimg-prompt-${encodedPrompt}/Jarvis/${Date.now()}.png?tr=w-800,h-800`;
+        const endpoint = process.env.IMAGEKIT_URL_ENDPOINT.replace(/\/+$/, "")
+        const generatedImageUrl = `${endpoint}/ik-genimg-prompt-${encodedPrompt}/Jarvis/${Date.now()}.png?tr=w-800,h-800`;
 
         // Trigger generation by fetching from Imgkit
         const aiImageResponse = await axios.get(generatedImageUrl, { responseType: "arraybuffer" })
@@ -144,16 +177,45 @@ export const imageMessageController = async (req, res) => {
             folder: "Jarvis"
         })
 
-        const reply = { role: 'assistant', content: uploadResponse.url, timestamp: Date.now(), isImage: true, isPublished }
-        res.json({ success: true, reply })
-
+        const reply = { role: 'assistant', content: uploadResponse.url, timestamp: Date.now(), isImage: true, isPublished: Boolean(isPublished) }
         chat.messages.push(reply)
         await chat.save()
 
-        await User.updateOne({ _id: userId }, { $inc: { credits: -2 } })
-
-
+        res.json({ success: true, reply, credits: reservedUser.credits })
     } catch (error) {
+        if (creditsReserved) {
+            await refundCredits(userId, IMAGE_COST).catch(() => {})
+        }
         res.json({ success: false, message: error.message });
+    }
+}
+
+// Persist local Python agent interactions to chat history (no AI credit charge)
+export const saveAgentMessageController = async (req, res) => {
+    try {
+        const userId = req.user._id
+        const { chatId, prompt, reply } = req.body
+        const cleanPrompt = typeof prompt === "string" ? prompt.trim() : ""
+        const cleanReply = typeof reply === "string" ? reply.trim() : ""
+
+        if (!chatId || !cleanPrompt || !cleanReply) {
+            return res.json({ success: false, message: "chatId, prompt, and reply are required" })
+        }
+
+        const chat = await Chat.findOne({ userId, _id: chatId })
+        if (!chat) {
+            return res.json({ success: false, message: "Chat not found" })
+        }
+
+        const now = Date.now()
+        chat.messages.push(
+            { role: "user", content: cleanPrompt, timestamp: now, isImage: false },
+            { role: "assistant", content: cleanReply, timestamp: now, isImage: false }
+        )
+        await chat.save()
+
+        res.json({ success: true })
+    } catch (error) {
+        res.json({ success: false, message: error.message })
     }
 }

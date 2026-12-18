@@ -13,37 +13,49 @@ const generateToken = (id)=>{
 
 // API to register user
 export const registerUser = async (req, res) => {
-    const { name, email, password } = req.body;
+    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+
+    if (!name || !email || !password) {
+        return res.json({ success: false, message: "Name, email, and password are required" });
+    }
 
     try {
-        const userExists = await User.findOne({email})
+        const userExists = await User.findOne({ email })
 
-        if(userExists){
-            return res.json({success: false, message: "User already exists"})
+        if (userExists) {
+            return res.json({ success: false, message: "User already exists" })
         }
 
-        const user = await User.create({name, email, password})
+        const user = await User.create({ name, email, password })
         const token = generateToken(user._id)
-        res.json({success: true, token})
+        res.json({ success: true, token })
     } catch (error) {
-        return res.json({success: false, message: error.message })
+        return res.json({ success: false, message: error.message })
     }
 }
 
 // API to login user
 export const loginUser = async (req, res) => {
-    const { email, password } = req.body;
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+
+    if (!email || !password) {
+        return res.json({ success: false, message: "Email and password are required" });
+    }
+
     try {
         const user = await User.findOne({ email })
-        if(user){
+        if (user) {
             const isMatch = await bcrypt.compare(password, user.password)
 
-            if(isMatch){
+            if (isMatch) {
                 const token = generateToken(user._id);
-                return res.json({success: true, token })
+                return res.json({ success: true, token })
             }
         }
-        return res.json({success: false, message: "Invalid email or password"})
+        return res.json({ success: false, message: "Invalid email or password" })
     } catch (error) {
         return res.json({ success: false, message: error.message })
     }

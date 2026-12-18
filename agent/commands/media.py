@@ -20,7 +20,8 @@ except Exception:
 try:
     import screen_brightness_control as sbc
     SBC_AVAILABLE = True
-except ImportError:
+except Exception:
+    sbc = None
     SBC_AVAILABLE = False
 
 
@@ -29,8 +30,17 @@ except ImportError:
 def _get_volume_interface():
     comtypes.CoInitialize()
     devices = AudioUtilities.GetSpeakers()
+    if hasattr(devices, "EndpointVolume"):
+        return devices.EndpointVolume
     interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
     return cast(interface, POINTER(IAudioEndpointVolume))
+
+
+def _get_pictures_dir(subfolder: str) -> str:
+    home = os.path.expanduser("~")
+    onedrive_pictures = os.path.join(home, "OneDrive", "Pictures")
+    base_pictures = onedrive_pictures if os.path.isdir(onedrive_pictures) else os.path.join(home, "Pictures")
+    return os.path.join(base_pictures, subfolder)
 
 
 def mute():
@@ -75,7 +85,10 @@ def brightness_up():
     if not SBC_AVAILABLE:
         return "  screen_brightness_control not installed"
     try:
-        current = sbc.get_brightness()[0]
+        levels = sbc.get_brightness()
+        if not levels:
+            return "  Could not read current screen brightness"
+        current = levels[0]
         new_val = min(100, current + 10)
         sbc.set_brightness(new_val)
         return f" Brightness: {new_val}%"
@@ -87,7 +100,10 @@ def brightness_down():
     if not SBC_AVAILABLE:
         return "  screen_brightness_control not installed"
     try:
-        current = sbc.get_brightness()[0]
+        levels = sbc.get_brightness()
+        if not levels:
+            return "  Could not read current screen brightness"
+        current = levels[0]
         new_val = max(0, current - 10)
         sbc.set_brightness(new_val)
         return f" Brightness: {new_val}%"
@@ -104,8 +120,7 @@ def screenshot():
         return "  Pillow (PIL) library not installed — cannot take screenshot"
         
     try:
-        # Ensure the custom personal directory explicitly exists
-        target_dir = r"C:\Users\sayye\OneDrive\Pictures\Screenshots"
+        target_dir = _get_pictures_dir("Screenshots")
         os.makedirs(target_dir, exist_ok=True)
         
         filename = f"screenshot_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"

@@ -1,5 +1,6 @@
 import os
 import json
+import hashlib
 import logging
 from datetime import datetime
 import time
@@ -7,8 +8,10 @@ import smtplib
 from email.message import EmailMessage
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from dotenv import load_dotenv
 
 ROOT = os.path.dirname(__file__)
+load_dotenv(dotenv_path=os.path.join(ROOT, '.env'))
 SCHEDULE_FILE = os.path.join(ROOT, 'schedules.json')
 LOG_FILE = os.path.join(ROOT, 'reminders.log')
 
@@ -107,7 +110,8 @@ def schedule_job(entry):
         hour = dt.hour
         minute = dt.minute
 
-        job_id = f"reminder_{hour:02d}_{minute:02d}_{abs(hash(task)) % 10000}"
+        task_digest = hashlib.sha1(task.encode('utf-8')).hexdigest()[:8]
+        job_id = f"reminder_{hour:02d}_{minute:02d}_{task_digest}"
         # Remove existing job with same id if present
         try:
             scheduler.remove_job(job_id)
@@ -122,9 +126,11 @@ def schedule_job(entry):
 
 def add_schedule(time_str, task):
     schedules = load_schedules()
-    schedules.append({'time': time_str, 'task': task})
-    save_schedules(schedules)
-    schedule_job({'time': time_str, 'task': task})
+    entry = {'time': time_str, 'task': task}
+    if not any(s.get('time') == time_str and s.get('task') == task for s in schedules):
+        schedules.append(entry)
+        save_schedules(schedules)
+    schedule_job(entry)
 
 
 def start_scheduler():
@@ -132,8 +138,9 @@ def start_scheduler():
     schedules = load_schedules()
     for entry in schedules:
         schedule_job(entry)
-    scheduler.start()
-    logging.info('Background scheduler started and jobs loaded.')
+    if not scheduler.running:
+        scheduler.start()
+        logging.info('Background scheduler started and jobs loaded.')
 
 
 def start_scheduler_with_callback(cb):

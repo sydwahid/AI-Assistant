@@ -1,31 +1,31 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import Loading from './Loading'
-import { useAppContext } from '../context/AppContext'
+import { useAppContext } from '../context/useAppContext'
 import toast from 'react-hot-toast'
 
 const Community = () => {
-
     const [images, setImages] = useState([])
     const [loading, setLoading] = useState(true)
     const { axios } = useAppContext()
 
-    const fetchImages = async () => {
+    const fetchImages = useCallback(async () => {
         try {
-            const {data} = await axios.get('/api/user/published-images')
-            if(data.success){
+            const { data } = await axios.get('/api/user/published-images')
+            if (data.success) {
                 setImages(data.images)
-            }else{
+            } else {
                 toast.error(data.message)
             }
         } catch (error) {
             toast.error(error.message)
+        } finally {
+            setLoading(false)
         }
-        setLoading(false)
-    }
+    }, [axios])
 
     useEffect(() => {
         fetchImages()
-    }, [])
+    }, [fetchImages])
 
     if (loading) return <Loading />
 
@@ -37,13 +37,19 @@ const Community = () => {
 
             {images.length > 0 ? (
                 <div className="flex flex-wrap max-sm:justify-center gap-5">
-                    {images.map((item, index)=>(
-                        <a key={index} href={item.imageUrl} target='_blank' className='relative group block rounded-lg overflow-hidden border-2 border-gray-300 dark:border-slate-600 shadow-md hover:shadow-xl transition-all duration-300'>
+                    {images.map((item, index) => (
+                        <a
+                            key={index}
+                            href={item.imageUrl}
+                            target='_blank'
+                            rel='noopener noreferrer'
+                            className='relative group block rounded-lg overflow-hidden border-2 border-gray-300 dark:border-slate-600 shadow-md hover:shadow-xl transition-all duration-300'
+                        >
                             <img src={item.imageUrl} alt="" className='w-full h-40 md:h-50 2xl:h-62 object-cover group-hover:scale-105 transition-transform duration-300 ease-in-out' />
-                        <p className='absolute bottom-0 right-0 text-xs bg-black/50 backdrop-blur text-white px-4 py-1 rounded-tl-xl opacity-0 group-hover:opacity-100 transition duration-300'>Created by {item.userName}</p>
+                            <p className='absolute bottom-0 right-0 text-xs bg-black/50 backdrop-blur text-white px-4 py-1 rounded-tl-xl opacity-0 group-hover:opacity-100 transition duration-300'>Created by {item.userName}</p>
                         </a>
                     ))}
-                    </div>
+                </div>
             ) : (
                 <p className="text-center text-gray-600 dark:text-purple-200 mt-10">
                     No Images Available.

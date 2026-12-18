@@ -57,7 +57,8 @@ TRAINING_DATA = {
     "open settings": ["open settings", "system settings", "change settings", "pc options"],
     "open snipping tool": ["open snipping tool", "snip", "cut screen", "snipping tool"],
     "open control panel": ["open control panel", "control panel", "system control"],
-    "open clock": ["open clock", "timer", "stopwatch", "alarm", "set alarm"],
+    "open clock": ["open clock", "timer", "stopwatch", "clock app"],
+    "set alarm": ["set alarm", "set an alarm", "wake me up at", "remind me at", "alarm for"],
     "open store": ["open store", "microsoft store", "app store", "download apps"],
     "open device manager": ["open device manager", "devices", "hardware devices"],
     "open youtube": ["open youtube", "watch videos", "launch youtube", "go to youtube"],
@@ -105,7 +106,7 @@ TRAINING_DATA = {
     "wikipedia": ["wikipedia", "search wikipedia", "look up on wiki", "wiki"],
     "weather": ["weather", "temperature", "forecast", "is it raining in", "how is the weather in", "what's the weather", "hows the weather", "weather in mumbai"],
     "news": ["news", "headlines", "latest news", "top news", "show me news", "what's happening", "whats happening", "latest headlines", "breaking news"],
-    "search": ["search google", "google", "look up", "search the web for", "find"],
+    "search": ["search", "search for", "search google", "google", "look up", "search the web for", "find"],
     "type": ["type", "write this down", "type out"],
     "write in notepad": ["write in notepad", "take a note", "open notepad and type"],
     "open url": ["open url", "go to website", "visit site", "open link"],
@@ -186,6 +187,10 @@ class NLPEngine:
         if any(keyword in clean_text for keyword in NEWS_KEYWORDS):
             return self._build_result("news", args="", matched_trigger="news")
 
+        if re.search(r"\b(?:set(?:\s+an)?\s+alarm|wake\s+me\s+up|remind\s+me|alarm)\b", clean_text) and re.search(r"\b\d{1,2}:\d{2}\b", clean_text):
+            args = self._extract_param_args("set alarm", clean_text)
+            return self._build_result("set alarm", args=args, matched_trigger="set alarm")
+
         return None
 
     def _extract_param_args(self, intent, clean_text):
@@ -195,8 +200,19 @@ class NLPEngine:
         if intent == "news":
             return ""
 
-        regex_pattern = r"\b(" + "|".join(re.escape(phrase) for phrase in TRAINING_DATA[intent]) + r"|for|about|in|on)\b"
-        args = re.sub(regex_pattern, "", clean_text).strip(" ?!.,")
+        stripped = re.sub(r"^(?:hey\s+jarvis|jarvis|please|can\s+you|could\s+you)\b[\s,]*", "", clean_text).strip()
+        triggers = sorted(TRAINING_DATA.get(intent, []), key=len, reverse=True)
+        trigger_group = "|".join(re.escape(phrase) for phrase in triggers)
+
+        if trigger_group:
+            leading_pattern = rf"^(?:{trigger_group})(?:\s+(?:for|about|on|to|at))?\b[\s,:]*"
+            args = re.sub(leading_pattern, "", stripped, count=1).strip(" ?!.,")
+            if args == stripped:
+                args = re.sub(rf"\b(?:{trigger_group})\b", "", stripped, count=1).strip(" ?!.,")
+                args = re.sub(r"^(?:for|about|on|to|at)\b\s*", "", args).strip(" ?!.,")
+        else:
+            args = stripped.strip(" ?!.,")
+
         return re.sub(r"\s+", " ", args).strip()
 
     def predict_intent(self, text, threshold=0.35):
